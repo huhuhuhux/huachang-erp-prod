@@ -1,3 +1,4 @@
+mod common;
 use axum::http::StatusCode;
 use chrono::{Duration, Local};
 use huachang_erp_backend::{
@@ -142,9 +143,18 @@ async fn test_sprint4_full_integration_and_concurrency() {
         .fetch_one(&state.dbs.demo).await.unwrap();
     assert_eq!(final_qty.0, rust_decimal::Decimal::ZERO, "并发抢购后最终库存必须严格为 0！");
 
-    // 4. Locked batch MUST be rejected with 422
+    // 4. Locked batch MUST be rejected with 422 (use proper opening-stock so HeAllKu ledger stays 100% balanced!)
+    let flow_tag = format!("S4-FLOW-{}", &Uuid::new_v4().to_string()[..6].to_uppercase());
+    let flow_open: Value = client
+        .post(format!("{}/api/warehouse/opening-stock", base))
+        .bearer_auth(&admin_token)
+        .json(&json!({
+            "product_id": prod_id, "batch_no": flow_tag, "expiry_date": race_exp, "qty": 2, "unit_cost": 18
+        }))
+        .send().await.unwrap().json().await.unwrap();
+    let race_bid = flow_open["batch_id"].as_str().unwrap().to_string();
     let race_uuid = Uuid::parse_str(&race_bid).unwrap();
-    sqlx::query("UPDATE inventory_batches SET qty_on_hand = 2, status = 'LOCKED' WHERE id = $1")
+    sqlx::query("UPDATE inventory_batches SET status = 'LOCKED' WHERE id = $1")
         .bind(race_uuid).execute(&state.dbs.demo).await.unwrap();
     let lock_res = client
         .post(format!("{}/api/sales/outbounds", base))
@@ -156,7 +166,7 @@ async fn test_sprint4_full_integration_and_concurrency() {
         .send().await.unwrap();
     assert_eq!(lock_res.status(), StatusCode::UNPROCESSABLE_ENTITY, "锁定批次必须禁止出库！");
 
-    // 5. Full closure: SO -> submit -> outbound -> review(PASS) -> delivery note -> shipment -> sign!
+    // 5. Full closure: SO -> submit -> approve (if multi-step) -> outbound -> review(PASS) -> delivery note -> shipment -> sign!
     sqlx::query("UPDATE inventory_batches SET status = 'NORMAL' WHERE id = $1")
         .bind(race_uuid).execute(&state.dbs.demo).await.unwrap();
     let so: Value = client
@@ -168,7 +178,8 @@ async fn test_sprint4_full_integration_and_concurrency() {
         }))
         .send().await.unwrap().json().await.unwrap();
     let so_id = so["id"].as_str().unwrap().to_string();
-    let so_sub: Value = client.post(format!("{}/api/sales/orders/{}/submit", base, so_id)).bearer_auth(&admin_token).send().await.unwrap().json().await.unwrap();
+    let so_sub_raw: Value = client.post(format!("{}/api/sales/orders/{}/submit", base, so_id)).bearer_auth(&admin_token).send().await.unwrap().json().await.unwrap();
+    let so_sub = common::approve_if_pending(&client, &base, &state.dbs.demo, so_sub_raw).await;
     assert_eq!(so_sub["status"], "APPROVED");
 
     let ob: Value = client

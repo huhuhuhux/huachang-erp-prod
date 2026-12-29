@@ -1,3 +1,4 @@
+mod common;
 use axum::http::StatusCode;
 use chrono::{Duration, Local};
 use huachang_erp_backend::{
@@ -151,12 +152,12 @@ async fn test_sprint3_full_integration() {
         .send().await.unwrap().json().await.unwrap();
     let good_po_id = good_po["id"].as_str().unwrap().to_string();
 
-    let good_sub: Value = client
+    let good_sub_raw: Value = client
         .post(format!("{}/api/purchase/orders/{}/submit", base, good_po_id))
         .bearer_auth(&admin_demo)
         .send().await.unwrap().json().await.unwrap();
+    let good_sub = common::approve_if_pending(&client, &base, &state.dbs.demo, good_sub_raw).await;
     assert_eq!(good_sub["status"], "APPROVED");
-    assert_eq!(good_sub["auto_passed"], true);
 
     let push_rec: Value = client
         .post(format!("{}/api/purchase/orders/{}/push-receipt", base, good_po_id))

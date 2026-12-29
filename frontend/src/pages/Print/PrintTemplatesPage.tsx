@@ -62,27 +62,39 @@ export function PrintTemplatesPage() {
 
   const saveTemplate = async () => {
     if (!activeTpl) return;
-    const v = await editForm.validateFields();
-    const res = await api.put<{ message: string }>(`/api/print/templates/${activeTpl.code}`, v);
-    message.success(res.message);
-    qc.invalidateQueries({ queryKey: ['print-templates'] });
-    setActiveTpl({ ...activeTpl, ...v });
+    try {
+      const v = await editForm.validateFields();
+      const res = await api.put<{ message: string }>(`/api/print/templates/${activeTpl.code}`, v);
+      message.success(res.message);
+      qc.invalidateQueries({ queryKey: ['print-templates'] });
+      setActiveTpl({ ...activeTpl, ...v });
+    } catch {
+      // api client already displays error toast
+    }
   };
 
   const renderSingle = async (docId?: string) => {
     if (!activeTpl) return;
-    const qs = docId ? `?doc_id=${encodeURIComponent(docId)}` : '';
-    const doc = await api.get<PrintDocData>(`/api/print/render/${encodeURIComponent(activeTpl.code)}${qs}`);
-    setPreviewDocs([doc]);
+    try {
+      const qs = docId ? `?doc_id=${encodeURIComponent(docId)}` : '';
+      const doc = await api.get<PrintDocData>(`/api/print/render/${encodeURIComponent(activeTpl.code)}${qs}`);
+      setPreviewDocs([doc]);
+    } catch {
+      // api client already displays error toast
+    }
   };
 
   const renderBatch = async () => {
     if (!activeTpl) return;
-    const docs = await api.post<PrintDocData[]>('/api/print/batch-render', {
-      template_code: activeTpl.code,
-      doc_ids: selectedDocIds,
-    });
-    setPreviewDocs(docs);
+    try {
+      const docs = await api.post<PrintDocData[]>('/api/print/batch-render', {
+        template_code: activeTpl.code,
+        doc_ids: selectedDocIds,
+      });
+      setPreviewDocs(docs);
+    } catch {
+      // api client already displays error toast
+    }
   };
 
   return (

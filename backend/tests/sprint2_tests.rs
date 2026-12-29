@@ -168,7 +168,17 @@ async fn test_sprint2_full_integration() {
         .json()
         .await
         .unwrap();
-    assert!(prod_prods.is_empty(), "prod 账套绝不能混入 demo 演示器械数据！");
+    // prod 账套已合法导入金博真实基础主数据 (HC*)，但绝不能混入 demo 演示器械 (CP-*) 或业务单据
+    let prod_demo_prods: Vec<Value> = prod_prods
+        .into_iter()
+        .filter(|p| p["code"].as_str().unwrap_or("").starts_with("CP-"))
+        .collect();
+    assert!(prod_demo_prods.is_empty(), "prod 账套绝不能混入 demo 演示器械 (CP-*)！");
+    let prod_po_cnt: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM purchase_orders")
+        .fetch_one(&state.dbs.prod)
+        .await
+        .unwrap();
+    assert_eq!(prod_po_cnt.0, 0, "prod 账套绝不能混入业务采购订单！");
 
     // 3. Explicit null clearing in update_user (Sprint 1 optional enhancement)
     let hr_login = login_as(&client, &base, "0019", "123456", "demo").await;
@@ -265,7 +275,7 @@ async fn test_sprint2_full_integration() {
         .unwrap();
     assert_eq!(r1.status(), StatusCode::OK);
 
-    // 黄铖荣 approve (step 2)
+    // 黄铖荣 approve (step 2) — 金博真实 FIRST_PRODUCT 流程为 2 级（刘爽 -> 黄铖荣），若配置了第 3 级则继续李喆洋终审
     let r2 = client
         .post(format!("{}/api/workflow/instances/{}/action", base, inst_id))
         .bearer_auth(&qd_token)
@@ -274,19 +284,24 @@ async fn test_sprint2_full_integration() {
         .await
         .unwrap();
     assert_eq!(r2.status(), StatusCode::OK);
+    let r2_body: Value = r2.json().await.unwrap();
 
-    // 李喆洋 final approve (step 3)
-    let r3 = client
-        .post(format!("{}/api/workflow/instances/{}/action", base, inst_id))
-        .bearer_auth(&gm_token)
-        .json(&json!({ "action": "approve", "comment": "批准准入" }))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r3.status(), StatusCode::OK);
-    let r3_body: Value = r3.json().await.unwrap();
-    assert_eq!(r3_body["status"], "APPROVED");
-    let created_prod_id = r3_body["linked_entity_id"].as_str().unwrap().to_string();
+    let final_body: Value = if r2_body["status"] == "IN_APPROVAL" {
+        // 李喆洋 final approve (step 3)
+        let r3 = client
+            .post(format!("{}/api/workflow/instances/{}/action", base, inst_id))
+            .bearer_auth(&gm_token)
+            .json(&json!({ "action": "approve", "comment": "批准准入" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r3.status(), StatusCode::OK);
+        r3.json().await.unwrap()
+    } else {
+        r2_body
+    };
+    assert_eq!(final_body["status"], "APPROVED");
+    let created_prod_id = final_body["linked_entity_id"].as_str().unwrap().to_string();
 
     // Verify product now exists in official demo products table!
     let prods: Vec<Value> = client

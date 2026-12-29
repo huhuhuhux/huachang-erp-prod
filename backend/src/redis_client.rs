@@ -1,6 +1,8 @@
 use anyhow::{Context, Result};
 use redis::{aio::ConnectionManager, AsyncCommands};
 use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
+use std::sync::{Arc, OnceLock};
 use uuid::Uuid;
 
 use crate::domain::auth::AccountSet;
@@ -8,6 +10,7 @@ use crate::domain::auth::AccountSet;
 #[derive(Clone)]
 pub struct RedisStore {
     conn: ConnectionManager,
+    pg_pools: Arc<OnceLock<(PgPool, PgPool)>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -24,9 +27,17 @@ impl RedisStore {
         let conn = ConnectionManager::new(client)
             .await
             .context("连接 Redis 失败，请确认 Redis 服务已启动")?;
-        let mut store = Self { conn };
+        let mut store = Self {
+            conn,
+            pg_pools: Arc::new(OnceLock::new()),
+        };
         store.ping().await.context("Redis PING 失败")?;
         Ok(store)
+    }
+
+    /// 绑定双账套 PostgreSQL 连接池，供持久化原子单据发号器 `next_doc_no` 使用
+    pub fn attach_dbs(&self, prod: PgPool, demo: PgPool) {
+        let _ = self.pg_pools.set((prod, demo));
     }
 
     pub async fn ping(&mut self) -> Result<()> {
@@ -126,18 +137,44 @@ impl RedisStore {
         conn.del(keys).await
     }
 
-    /// 原子递增生成业务单据流水号（例：SYCP202612250001）
+    /// 原子递增生成业务单据流水号（例：SYCP202612250001）。
+    /// 优先使用 PostgreSQL `doc_no_sequences` 持久化原子自增（彻底消除 Redis 重启/淘汰撞号 409）。
     pub async fn next_doc_no(
         &self,
         account_set: AccountSet,
         prefix: &str,
     ) -> redis::RedisResult<String> {
-        let mut conn = self.conn.clone();
         let date_str = chrono::Local::now().format("%Y%m%d").to_string();
+        if let Some((prod, demo)) = self.pg_pools.get() {
+            let pool = match account_set {
+                AccountSet::Prod => prod,
+                AccountSet::Demo => demo,
+            };
+            let seq_key = format!("{}:{}", prefix, date_str);
+            let seq: i64 = sqlx::query_scalar(
+                r#"INSERT INTO doc_no_sequences (seq_key, last_seq, updated_at)
+                   VALUES ($1, 1, NOW())
+                   ON CONFLICT (seq_key) DO UPDATE
+                   SET last_seq = doc_no_sequences.last_seq + 1, updated_at = NOW()
+                   RETURNING last_seq"#,
+            )
+            .bind(&seq_key)
+            .fetch_one(pool)
+            .await
+            .map_err(|e| {
+                redis::RedisError::from((
+                    redis::ErrorKind::IoError,
+                    "pg doc_no sequence error",
+                    e.to_string(),
+                ))
+            })?;
+            return Ok(format!("{}{}{:04}", prefix, date_str, seq));
+        }
+
+        let mut conn = self.conn.clone();
         let key = format!("seq:{}:{}:{}", account_set.as_str(), prefix, date_str);
         let seq: i64 = conn.incr(&key, 1).await?;
         if seq == 1 {
-            // 保留 7 天自动过期清理
             let _: bool = conn.expire(&key, 7 * 24 * 3600).await?;
         }
         Ok(format!("{}{}{:04}", prefix, date_str, seq))

@@ -2,7 +2,7 @@ use axum::{
     extract::{Path, State},
     Json,
 };
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Local, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -12,7 +12,8 @@ use uuid::Uuid;
 use crate::error::{ApiError, ApiResult};
 use crate::middleware::audit::record_user_audit_tx;
 use crate::middleware::auth::AuthUser;
-use crate::services::inventory::{stock_in_tx, stock_out_tx};
+use crate::domain::expiry::validate_outbound_batch;
+use crate::services::inventory::{get_expiry_settings_tx, stock_in_tx, stock_out_tx};
 use crate::services::workflow::submit_workflow_tx;
 use crate::state::AppState;
 
@@ -167,11 +168,11 @@ pub async fn execute_transfer_apply(
         return Err(ApiError::unprocessable(format!("仅已批准(APPROVED)的调拨申请可执行，当前状态为 [{}]", st), None));
     }
 
-    let zone_type: (String,) = sqlx::query_as("SELECT zone_type FROM warehouse_zones WHERE id=$1")
+    let to_zone_meta: (String, String) = sqlx::query_as("SELECT zone_type, color_label FROM warehouse_zones WHERE id=$1")
         .bind(to_zone)
         .fetch_one(&mut *tx)
         .await?;
-    let target_status = if zone_type.0 == "UNQUALIFIED" { "UNQUALIFIED" } else { "NORMAL" };
+    let to_is_qualified = to_zone_meta.0 == "QUALIFIED" || to_zone_meta.1 == "GREEN";
 
     let to_bin_id: Option<Uuid> = match to_bin.as_deref().filter(|s| !s.trim().is_empty()) {
         Some(code) => sqlx::query_scalar("SELECT id FROM warehouse_bins WHERE warehouse_id=$1 AND bin_code=$2 LIMIT 1")
@@ -182,17 +183,40 @@ pub async fn execute_transfer_apply(
         None => None,
     };
 
+    let (near_days, block_expired) = get_expiry_settings_tx(&mut tx).await?;
+    let today = Local::now().date_naive();
+
     let items: Vec<(Uuid, Decimal)> = sqlx::query_as("SELECT batch_id, qty FROM transfer_apply_items WHERE apply_id=$1")
         .bind(id)
         .fetch_all(&mut *tx)
         .await?;
     for (bid, qty) in items {
-        let meta: (Option<Uuid>, String, Option<String>, Option<String>, Option<NaiveDate>, NaiveDate) = sqlx::query_as(
-            "SELECT supplier_id, serial_no, sterilization_batch, udi_code, production_date, expiry_date FROM inventory_batches WHERE id=$1",
+        let meta: (Option<Uuid>, String, Option<String>, Option<String>, Option<NaiveDate>, NaiveDate, String, String) = sqlx::query_as(
+            "SELECT supplier_id, serial_no, sterilization_batch, udi_code, production_date, expiry_date, status, batch_no FROM inventory_batches WHERE id=$1",
         )
         .bind(bid)
         .fetch_one(&mut *tx)
         .await?;
+        if to_is_qualified {
+            if meta.6 != "NORMAL" {
+                return Err(ApiError::unprocessable(
+                    "禁止将锁定/不合格/已过期批次直接调入合格品区，请先走质量控制解锁或不合格处置流程".to_string(),
+                    Some(json!({ "reason": "NON_NORMAL_BATCH_TO_QUALIFIED", "batch_no": meta.7, "status": meta.6 })),
+                ));
+            }
+            if block_expired && meta.5 < today {
+                return Err(ApiError::unprocessable(
+                    format!("过期硬拦截：批次「{}」已于 {} 过期，禁止调入合格品区！", meta.7, meta.5),
+                    Some(json!({ "reason": "EXPIRED_BATCH_TO_QUALIFIED", "batch_no": meta.7, "expiry_date": meta.5 })),
+                ));
+            }
+        }
+        let target_status = if to_zone_meta.0 == "UNQUALIFIED" {
+            "UNQUALIFIED"
+        } else {
+            meta.6.as_str()
+        };
+        let _ = near_days;
         let (_, _, product_id, batch_no, unit_cost, _) =
             stock_out_tx(&mut tx, &actor, bid, qty, "OUT_TRANSFER", &no, Some(id), Some(&reason)).await?;
         let new_bid = stock_in_tx(
@@ -415,6 +439,8 @@ pub async fn create_assembly(
     let no = state.redis.next_doc_no(actor.account_set, prefix).await?;
     let id = Uuid::new_v4();
     let mut tx = actor.pool(&state).begin().await?;
+    let (near_days, block_expired) = get_expiry_settings_tx(&mut tx).await?;
+    let today = Local::now().date_naive();
 
     let mut parent_batch_id = None;
     let parent_unit_cost: Decimal;
@@ -425,6 +451,13 @@ pub async fn create_assembly(
         let mut resolved_children = Vec::new();
         for ch in &req.children {
             let cbid = ch.child_batch_id.ok_or_else(|| ApiError::BadRequest("组装时子件必须选择库存批次".to_string()))?;
+            let meta: (String, NaiveDate, String) = sqlx::query_as(
+                "SELECT batch_no, expiry_date, status FROM inventory_batches WHERE id=$1",
+            )
+            .bind(cbid)
+            .fetch_one(&mut *tx)
+            .await?;
+            validate_outbound_batch(today, &meta.0, meta.1, near_days, block_expired, &meta.2)?;
             let (wh, zone, pid, bno, ucost, _) =
                 stock_out_tx(&mut tx, &actor, cbid, ch.qty, "OUT_ASSEMBLE", &no, Some(id), req.remark.as_deref()).await?;
             if target_wh_zone.is_none() {
@@ -464,6 +497,13 @@ pub async fn create_assembly(
         let pbid = req
             .parent_batch_id
             .ok_or_else(|| ApiError::BadRequest("拆散时必须选择待拆散的成品批次".to_string()))?;
+        let pmeta: (String, NaiveDate, String) = sqlx::query_as(
+            "SELECT batch_no, expiry_date, status FROM inventory_batches WHERE id=$1",
+        )
+        .bind(pbid)
+        .fetch_one(&mut *tx)
+        .await?;
+        validate_outbound_batch(today, &pmeta.0, pmeta.1, near_days, block_expired, &pmeta.2)?;
         let (wh, zone, _, pbno, puc, _) =
             stock_out_tx(&mut tx, &actor, pbid, req.parent_qty, "OUT_DISASSEMBLE", &no, Some(id), req.remark.as_deref()).await?;
         parent_unit_cost = req.parent_unit_cost.unwrap_or(puc);

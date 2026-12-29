@@ -1,3 +1,4 @@
+mod common;
 use axum::http::StatusCode;
 use chrono::{Duration, Local};
 use huachang_erp_backend::{
@@ -54,16 +55,20 @@ async fn test_phase10_full_sales_pos_carrier_quality_and_reports() {
     let p1_id = Uuid::parse_str(prods[0]["id"].as_str().unwrap()).unwrap();
     let car_id = Uuid::parse_str(carriers[0]["id"].as_str().unwrap()).unwrap();
 
+    let rtag = &Uuid::new_v4().to_string()[..6].to_uppercase();
+    let b_ok_no = format!("P10-OK-{}", rtag);
+    let b_bad_no = format!("P10-EXP-{}", rtag);
+    let plate_no = format!("粤B{}", rtag);
     let exp_ok = (today + Duration::days(365)).format("%Y-%m-%d").to_string();
     let exp_bad = (today - Duration::days(10)).format("%Y-%m-%d").to_string();
 
     let b_ok: Value = client.post(format!("{}/api/warehouse/opening-stock", base)).bearer_auth(&token)
-        .json(&json!({ "product_id": p1_id, "batch_no": "P10-OK-01", "expiry_date": exp_ok, "qty": 10, "unit_cost": 10 }))
+        .json(&json!({ "product_id": p1_id, "batch_no": b_ok_no, "expiry_date": exp_ok, "qty": 10, "unit_cost": 10 }))
         .send().await.unwrap().json().await.unwrap();
     let b_ok_id = Uuid::parse_str(b_ok["batch_id"].as_str().unwrap()).unwrap();
 
     let b_bad: Value = client.post(format!("{}/api/warehouse/opening-stock", base)).bearer_auth(&token)
-        .json(&json!({ "product_id": p1_id, "batch_no": "P10-EXP-01", "expiry_date": exp_bad, "qty": 2, "unit_cost": 10 }))
+        .json(&json!({ "product_id": p1_id, "batch_no": b_bad_no, "expiry_date": exp_bad, "qty": 2, "unit_cost": 10 }))
         .send().await.unwrap().json().await.unwrap();
     let b_bad_id = Uuid::parse_str(b_bad["batch_id"].as_str().unwrap()).unwrap();
 
@@ -73,8 +78,9 @@ async fn test_phase10_full_sales_pos_carrier_quality_and_reports() {
         .send().await.unwrap().json().await.unwrap();
     let ct_id = Uuid::parse_str(ct["id"].as_str().unwrap()).unwrap();
 
-    let ct_sub: Value = client.post(format!("{}/api/sales/contracts/{}/submit", base, ct_id)).bearer_auth(&token)
+    let ct_sub_raw: Value = client.post(format!("{}/api/sales/contracts/{}/submit", base, ct_id)).bearer_auth(&token)
         .send().await.unwrap().json().await.unwrap();
+    let ct_sub = common::approve_if_pending(&client, &base, &state.dbs.demo, ct_sub_raw).await;
     assert_eq!(ct_sub["status"], "APPROVED");
 
     let so_push: Value = client.post(format!("{}/api/sales/contracts/{}/push-so", base, ct_id)).bearer_auth(&token)
@@ -134,7 +140,7 @@ async fn test_phase10_full_sales_pos_carrier_quality_and_reports() {
 
     // ===== 3. 承运全栈（车辆/冷藏箱/评估 QR-033/保险理赔/冷链在途超温告警） =====
     let veh: Value = client.post(format!("{}/api/carrier/vehicles", base)).bearer_auth(&token)
-        .json(&json!({ "plate_no": "粤BP1099", "carrier_id": car_id, "is_refrigerated": true, "temp_range": "2~8℃" }))
+        .json(&json!({ "plate_no": plate_no, "carrier_id": car_id, "is_refrigerated": true, "temp_range": "2~8℃" }))
         .send().await.unwrap().json().await.unwrap();
     let veh_id = Uuid::parse_str(veh["id"].as_str().unwrap()).unwrap();
 
@@ -157,7 +163,7 @@ async fn test_phase10_full_sales_pos_carrier_quality_and_reports() {
 
     // ===== 4. 质量停售通知单自动锁定批次 + 抽样 + 重点养护同步商品标记 =====
     let ss: Value = client.post(format!("{}/api/quality/stop-sale-notices", base)).bearer_auth(&token)
-        .json(&json!({ "batch_id": b_ok_id, "product_id": p1_id, "batch_no": "P10-OK-01", "reason": "P10质量排查", "auto_lock": true }))
+        .json(&json!({ "batch_id": b_ok_id, "product_id": p1_id, "batch_no": b_ok_no, "reason": "P10质量排查", "auto_lock": true }))
         .send().await.unwrap().json().await.unwrap();
     let ss_id = Uuid::parse_str(ss["id"].as_str().unwrap()).unwrap();
     assert_eq!(ss["locked_batches"], 1);
@@ -165,7 +171,7 @@ async fn test_phase10_full_sales_pos_carrier_quality_and_reports() {
     assert_eq!(b_st.0, "LOCKED");
 
     let smp: Value = client.post(format!("{}/api/quality/samplings", base)).bearer_auth(&token)
-        .json(&json!({ "batch_id": b_ok_id, "product_id": p1_id, "batch_no": "P10-OK-01", "sample_qty": 1, "test_items": "外观与无菌" }))
+        .json(&json!({ "batch_id": b_ok_id, "product_id": p1_id, "batch_no": b_ok_no, "sample_qty": 1, "test_items": "外观与无菌" }))
         .send().await.unwrap().json().await.unwrap();
     let smp_id = Uuid::parse_str(smp["id"].as_str().unwrap()).unwrap();
 

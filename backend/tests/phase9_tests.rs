@@ -1,3 +1,4 @@
+mod common;
 use axum::http::StatusCode;
 use chrono::{Duration, Local};
 use huachang_erp_backend::{
@@ -67,23 +68,28 @@ async fn test_phase9_full_picking_warehouse_ext_and_borrowing() {
     let cust_id = Uuid::parse_str(custs[0]["id"].as_str().unwrap()).unwrap();
     let sup_id = Uuid::parse_str(sups[0]["id"].as_str().unwrap()).unwrap();
 
-    // Pre-create dedicated test batches so we never mutate DEMO-* seed balances
+    // Pre-create dedicated test batches with unique tags so reruns never collide
+    let rtag = &Uuid::new_v4().to_string()[..6].to_uppercase();
+    let b_ok_no = format!("P9-OK-{}", rtag);
+    let b_bad_no = format!("P9-EXP-{}", rtag);
+    let bin_code = format!("P9-Z-{}", rtag);
+    let kit_no = format!("P9-KIT-{}", rtag);
     let exp_ok = (today + Duration::days(365)).format("%Y-%m-%d").to_string();
     let exp_bad = (today - Duration::days(10)).format("%Y-%m-%d").to_string();
 
     let b_ok_res: Value = client.post(format!("{}/api/warehouse/opening-stock", base)).bearer_auth(&token)
-        .json(&json!({ "product_id": p1_id, "batch_no": "P9-OK-01", "expiry_date": exp_ok, "qty": 20, "unit_cost": 10 }))
+        .json(&json!({ "product_id": p1_id, "batch_no": b_ok_no, "expiry_date": exp_ok, "qty": 20, "unit_cost": 10 }))
         .send().await.unwrap().json().await.unwrap();
     let b_ok_id = Uuid::parse_str(b_ok_res["batch_id"].as_str().unwrap()).unwrap();
 
     let b_bad_res: Value = client.post(format!("{}/api/warehouse/opening-stock", base)).bearer_auth(&token)
-        .json(&json!({ "product_id": p1_id, "batch_no": "P9-EXP-01", "expiry_date": exp_bad, "qty": 5, "unit_cost": 10 }))
+        .json(&json!({ "product_id": p1_id, "batch_no": b_bad_no, "expiry_date": exp_bad, "qty": 5, "unit_cost": 10 }))
         .send().await.unwrap().json().await.unwrap();
     let b_bad_id = Uuid::parse_str(b_bad_res["batch_id"].as_str().unwrap()).unwrap();
 
     // ===== 1. 货位 + 货位库存报表 + 拣货单 -> 优先置顶 -> 完成 -> 复核异常 FHYC -> 闭环 -> 装箱 -> 送货 -> 结算自动生收款 =====
     let bin_res: Value = client.post(format!("{}/api/warehouse/bins", base)).bearer_auth(&token)
-        .json(&json!({ "warehouse_id": wh_id, "zone_id": qual_zone_id, "bin_code": "P9-Z-01", "bin_name": "测试货位" }))
+        .json(&json!({ "warehouse_id": wh_id, "zone_id": qual_zone_id, "bin_code": bin_code, "bin_name": "测试货位" }))
         .send().await.unwrap().json().await.unwrap();
     let bin_id = Uuid::parse_str(bin_res["id"].as_str().unwrap()).unwrap();
 
@@ -94,7 +100,7 @@ async fn test_phase9_full_picking_warehouse_ext_and_borrowing() {
     let pick: Value = client.post(format!("{}/api/picking/orders", base)).bearer_auth(&token)
         .json(&json!({
             "customer_id": cust_id,
-            "items": [{ "product_id": p1_id, "batch_id": b_ok_id, "batch_no": "P9-OK-01", "bin_code": "P9-Z-01", "plan_qty": 4 }]
+            "items": [{ "product_id": p1_id, "batch_id": b_ok_id, "batch_no": b_ok_no, "bin_code": bin_code, "plan_qty": 4 }]
         }))
         .send().await.unwrap().json().await.unwrap();
     let pick_id = Uuid::parse_str(pick["id"].as_str().unwrap()).unwrap();
@@ -126,7 +132,7 @@ async fn test_phase9_full_picking_warehouse_ext_and_borrowing() {
     let pack: Value = client.post(format!("{}/api/shipping/packings", base)).bearer_auth(&token)
         .json(&json!({
             "pick_id": pick_id, "customer_id": cust_id, "box_count": 2,
-            "items": [{ "box_no": "P9-BOX-01", "product_id": p1_id, "batch_no": "P9-OK-01", "qty": 4 }]
+            "items": [{ "box_no": "P9-BOX-01", "product_id": p1_id, "batch_no": b_ok_no, "qty": 4 }]
         }))
         .send().await.unwrap().json().await.unwrap();
     let pack_id = Uuid::parse_str(pack["id"].as_str().unwrap()).unwrap();
@@ -159,8 +165,9 @@ async fn test_phase9_full_picking_warehouse_ext_and_borrowing() {
         .send().await.unwrap().json().await.unwrap();
     let tr_id = Uuid::parse_str(tr["id"].as_str().unwrap()).unwrap();
 
-    let tr_sub: Value = client.post(format!("{}/api/warehouse/transfer-applies/{}/submit", base, tr_id)).bearer_auth(&token)
+    let tr_sub_raw: Value = client.post(format!("{}/api/warehouse/transfer-applies/{}/submit", base, tr_id)).bearer_auth(&token)
         .send().await.unwrap().json().await.unwrap();
+    let tr_sub = common::approve_if_pending(&client, &base, &state.dbs.demo, tr_sub_raw).await;
     assert_eq!(tr_sub["status"], "APPROVED");
 
     let tr_exec: Value = client.post(format!("{}/api/warehouse/transfer-applies/{}/execute", base, tr_id)).bearer_auth(&token)
@@ -170,7 +177,7 @@ async fn test_phase9_full_picking_warehouse_ext_and_borrowing() {
     // ===== 3. 库存组装 (KCZZ) & 库存拆散 (KCCS) =====
     let asm: Value = client.post(format!("{}/api/warehouse/assemblies", base)).bearer_auth(&token)
         .json(&json!({
-            "doc_type": "ASSEMBLE", "parent_product_id": p2_id, "parent_batch_no": "P9-KIT-01",
+            "doc_type": "ASSEMBLE", "parent_product_id": p2_id, "parent_batch_no": kit_no,
             "parent_expiry": exp_ok, "parent_qty": 2,
             "children": [{ "child_batch_id": b_ok_id, "product_id": p1_id, "qty": 4 }]
         }))
@@ -181,8 +188,8 @@ async fn test_phase9_full_picking_warehouse_ext_and_borrowing() {
     let disasm: Value = client.post(format!("{}/api/warehouse/assemblies", base)).bearer_auth(&token)
         .json(&json!({
             "doc_type": "DISASSEMBLE", "parent_product_id": p2_id, "parent_batch_id": parent_bid,
-            "parent_batch_no": "P9-KIT-01", "parent_expiry": exp_ok, "parent_qty": 1,
-            "children": [{ "product_id": p1_id, "batch_no": "P9-OK-01", "qty": 2, "unit_cost": 10 }]
+            "parent_batch_no": kit_no, "parent_expiry": exp_ok, "parent_qty": 1,
+            "children": [{ "product_id": p1_id, "batch_no": b_ok_no, "qty": 2, "unit_cost": 10 }]
         }))
         .send().await.unwrap().json().await.unwrap();
     let disasm_id = Uuid::parse_str(disasm["id"].as_str().unwrap()).unwrap();
@@ -206,7 +213,7 @@ async fn test_phase9_full_picking_warehouse_ext_and_borrowing() {
     let en_id = Uuid::parse_str(en["id"].as_str().unwrap()).unwrap();
 
     let bmod: Value = client.post(format!("{}/api/warehouse/batch-modifies", base)).bearer_auth(&token)
-        .json(&json!({ "batch_id": b_ok_id, "sterilization_batch": "STER-P9", "bin_code": "P9-Z-01", "reason": "补录灭菌批号" }))
+        .json(&json!({ "batch_id": b_ok_id, "sterilization_batch": "STER-P9", "bin_code": bin_code, "reason": "补录灭菌批号" }))
         .send().await.unwrap().json().await.unwrap();
     let bmod_id = Uuid::parse_str(bmod["id"].as_str().unwrap()).unwrap();
     assert_eq!(bmod["after"]["sterilization_batch"], "STER-P9");
@@ -304,7 +311,10 @@ async fn test_phase9_full_picking_warehouse_ext_and_borrowing() {
     let _ = sqlx::query("DELETE FROM spot_check_sheets WHERE id=$1").bind(sc_id).execute(pool).await;
     let _ = sqlx::query("DELETE FROM borrowing_returns WHERE id IN ($1,$2)").bind(ret_out_id).bind(ret_in_id).execute(pool).await;
     let _ = sqlx::query("DELETE FROM borrowing_orders WHERE id IN ($1,$2)").bind(br_out_id).bind(br_in_id).execute(pool).await;
-    let _ = sqlx::query("DELETE FROM inventory_ledger WHERE batch_no LIKE 'P9-%'").execute(pool).await;
-    let _ = sqlx::query("DELETE FROM inventory_batches WHERE batch_no LIKE 'P9-%'").execute(pool).await;
+    let _ = sqlx::query("DELETE FROM inventory_ledger WHERE batch_id IN (SELECT id FROM inventory_batches WHERE batch_no IN ($1,$2,$3))")
+        .bind(&b_ok_no).bind(&b_bad_no).bind(&kit_no).execute(pool).await;
+    let _ = sqlx::query("DELETE FROM inventory_ledger WHERE batch_no = 'P9-GSJR-01'").execute(pool).await;
+    let _ = sqlx::query("DELETE FROM inventory_batches WHERE batch_no IN ($1,$2,$3,'P9-GSJR-01')")
+        .bind(&b_ok_no).bind(&b_bad_no).bind(&kit_no).execute(pool).await;
     let _ = sqlx::query("DELETE FROM warehouse_bins WHERE id=$1").bind(bin_id).execute(pool).await;
 }

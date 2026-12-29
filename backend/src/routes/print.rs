@@ -662,12 +662,12 @@ async fn render_single_doc(pool: &PgPool, code: &str, doc_id: Option<Uuid>) -> A
             }
         }
         "supplier_evaluation" => {
-            let list: Vec<(Option<String>, i32, i32, i32, String, String)> = sqlx::query_as(
-                "SELECT s.name, e.eval_year, e.license_score, e.quality_score, e.conclusion, e.evaluator_name
+            let list: Vec<(Option<String>, i32, Decimal, Decimal, String, Option<String>)> = sqlx::query_as(
+                "SELECT s.name, e.eval_year, e.license_change_score, e.quality_score, e.conclusion, e.evaluator_name
                  FROM supplier_evaluations e LEFT JOIN suppliers s ON s.id=e.supplier_id
                  WHERE ($1::UUID IS NULL OR e.id=$1) ORDER BY e.eval_date DESC LIMIT 30",
             ).bind(doc_id).fetch_all(pool).await?;
-            rows = list.into_iter().map(|(sn, yr, ls, qs, c, ev)| json!({"supplier_name":sn,"eval_year":yr,"license_score":ls,"quality_score":qs,"conclusion":c,"evaluator_name":ev})).collect();
+            rows = list.into_iter().map(|(sn, yr, ls, qs, c, ev)| json!({"supplier_name":sn,"eval_year":yr,"license_score":ls,"quality_score":qs,"conclusion":c,"evaluator_name":ev.unwrap_or_default()})).collect();
         }
         "qms_documents" => {
             let list: Vec<(String, String, String, String, NaiveDate, String)> = sqlx::query_as("SELECT doc_no, doc_name, category, version, issue_date, status FROM qms_documents ORDER BY doc_no").fetch_all(pool).await?;

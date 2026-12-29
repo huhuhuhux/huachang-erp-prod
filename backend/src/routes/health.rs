@@ -24,8 +24,7 @@ pub async fn health_check(State(state): State<AppState>) -> Json<Value> {
     Json(json!({
         "status": status,
         "service": "huachang-erp-backend",
-        "version": "0.1.0",
-        "sprint": 1,
+        "version": "2.0.1",
         "checks": {
             "postgres_prod": prod_ok,
             "postgres_demo": demo_ok,

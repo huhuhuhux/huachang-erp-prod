@@ -261,10 +261,19 @@ fn compute_po_totals(items: &[PoItemInput]) -> ApiResult<ComputedPoTotals> {
 
     for it in items {
         if it.qty <= Decimal::ZERO {
-            return Err(ApiError::BadRequest("采购数量必须大于 0".to_string()));
+            return Err(ApiError::unprocessable("采购数量必须大于 0".to_string(), None));
+        }
+        if it.unit_price < Decimal::ZERO {
+            return Err(ApiError::unprocessable("采购单价不能为负数".to_string(), None));
         }
         let disc = it.discount_rate.unwrap_or(hundred);
+        if disc < Decimal::ZERO || disc > hundred {
+            return Err(ApiError::unprocessable("折扣率必须在 0% ~ 100% 之间".to_string(), None));
+        }
         let tax_r = it.tax_rate.unwrap_or(default_tax);
+        if tax_r < Decimal::ZERO || tax_r > hundred {
+            return Err(ApiError::unprocessable("税率必须在 0% ~ 100% 之间".to_string(), None));
+        }
         let (line_amt, disc_amt, _up_ex, amt_ex, tax_amt) =
             calc_line_tax(it.qty, it.unit_price, disc, tax_r);
         total_cases += it.case_qty.unwrap_or(Decimal::ZERO);

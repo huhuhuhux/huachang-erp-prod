@@ -1,3 +1,4 @@
+mod common;
 use axum::http::StatusCode;
 use chrono::{Duration, Local};
 use huachang_erp_backend::{
@@ -143,10 +144,11 @@ async fn test_phase13_full_field_parity_13a_to_13d() {
     let po_tot = dec(&po_row["total_amount"]);
     assert!((po_excl + po_tax - po_tot).abs() < 0.02, "PO 自动税额应满足 excl({}) + tax({}) == total({})", po_excl, po_tax, po_tot);
 
-    let sub = ok_json(
+    let sub_raw = ok_json(
         client.post(format!("{}/api/purchase/orders/{}/submit", base, po_id)).bearer_auth(&token).send().await.unwrap(),
         "13B submit PO"
     ).await;
+    let sub = common::approve_if_pending(&client, &base, &state.dbs.demo, sub_raw).await;
     assert_eq!(sub["status"], "APPROVED");
 
     let pr_res = ok_json(
@@ -646,6 +648,20 @@ async fn test_phase13_full_field_parity_13a_to_13d() {
         "13D production order"
     ).await;
     let mo_id = Uuid::parse_str(mo_res["id"].as_str().unwrap()).unwrap();
+
+    // 锁定批次必须被外协发料 422 硬拦截，经质量部解锁放行后方允许发料
+    let os_blocked = client.post(format!("{}/api/production/outsource", base)).bearer_auth(&token).json(&json!({
+        "doc_type": "ISSUE", "supplier_id": sup_id, "contract_no": format!("WX-BLK-{}", tag),
+        "items": [{ "batch_id": b_13b_id, "qty": 1 }]
+    })).send().await.unwrap();
+    assert_eq!(os_blocked.status(), StatusCode::UNPROCESSABLE_ENTITY, "锁定批次外协发料必须被 422 硬拦截！");
+
+    ok_json(
+        client.post(format!("{}/api/quality/holds/{}/release", base, hd_id)).bearer_auth(&token).json(&json!({
+            "comment": "经复核确认可恢复放行"
+        })).send().await.unwrap(),
+        "13D release hold before outsource"
+    ).await;
 
     let os_res = ok_json(
         client.post(format!("{}/api/production/outsource", base)).bearer_auth(&token).json(&json!({

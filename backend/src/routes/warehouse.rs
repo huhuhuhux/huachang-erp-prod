@@ -10,7 +10,7 @@ use sqlx::FromRow;
 use std::str::FromStr;
 use uuid::Uuid;
 
-use crate::domain::expiry::{classify_batch_expiry, sort_batches_fefo, ExpiryStatus, FefoCandidate};
+use crate::domain::expiry::{classify_batch_expiry, sort_batches_fefo, validate_outbound_batch, ExpiryStatus, FefoCandidate};
 use crate::error::{ApiError, ApiResult};
 use crate::middleware::audit::record_user_audit_tx;
 use crate::middleware::auth::AuthUser;
@@ -486,11 +486,11 @@ pub async fn create_transfer(State(state): State<AppState>, actor: AuthUser, Jso
     let tid = Uuid::new_v4();
 
     let mut tx = actor.pool(&state).begin().await?;
-    let to_zone_type: (String,) = sqlx::query_as("SELECT zone_type FROM warehouse_zones WHERE id = $1")
+    let to_zone: (String, String) = sqlx::query_as("SELECT zone_type, color_label FROM warehouse_zones WHERE id = $1")
         .bind(req.to_zone_id)
         .fetch_one(&mut *tx)
         .await?;
-    let target_status = if to_zone_type.0 == "UNQUALIFIED" { "UNQUALIFIED" } else { "NORMAL" };
+    let to_is_qualified = to_zone.0 == "QUALIFIED" || to_zone.1 == "GREEN";
 
     // 取首行原仓区作为单头记录
     let first: (Uuid, Uuid) = sqlx::query_as("SELECT warehouse_id, zone_id FROM inventory_batches WHERE id = $1")
@@ -506,13 +506,39 @@ pub async fn create_transfer(State(state): State<AppState>, actor: AuthUser, Jso
     .bind(req.reason.as_deref()).bind(actor.user_id).bind(&actor.real_name)
     .execute(&mut *tx).await?;
 
+    let (near_days, block_expired) = get_expiry_settings_tx(&mut tx).await?;
+    let today = Local::now().date_naive();
+
     for it in &req.items {
-        let meta: (Option<Uuid>, String, Option<String>, Option<String>, Option<NaiveDate>, NaiveDate) = sqlx::query_as(
-            "SELECT supplier_id, serial_no, sterilization_batch, udi_code, production_date, expiry_date FROM inventory_batches WHERE id = $1",
+        let meta: (Option<Uuid>, String, Option<String>, Option<String>, Option<NaiveDate>, NaiveDate, String) = sqlx::query_as(
+            "SELECT supplier_id, serial_no, sterilization_batch, udi_code, production_date, expiry_date, status FROM inventory_batches WHERE id = $1",
         )
         .bind(it.batch_id)
         .fetch_one(&mut *tx)
         .await?;
+
+        // GSP 合规硬拦截：禁止将 LOCKED / UNQUALIFIED 或已过期批次直接调入 QUALIFIED 合格品区洗白
+        if to_is_qualified {
+            if meta.6 != "NORMAL" {
+                return Err(ApiError::unprocessable(
+                    "禁止将锁定/不合格/已过期批次直接调入合格品区，请先走质量控制解锁或不合格处置流程".to_string(),
+                    Some(json!({ "reason": "NON_NORMAL_BATCH_TO_QUALIFIED", "batch_id": it.batch_id, "status": meta.6 })),
+                ));
+            }
+            if block_expired && meta.5 < today {
+                return Err(ApiError::unprocessable(
+                    format!("过期硬拦截：批次已于 {} 过期，禁止调入合格品区！请移入不合格品区隔离。", meta.5),
+                    Some(json!({ "reason": "EXPIRED_BATCH_TO_QUALIFIED", "batch_id": it.batch_id, "expiry_date": meta.5 })),
+                ));
+            }
+        }
+        let target_status = if to_zone.0 == "UNQUALIFIED" {
+            "UNQUALIFIED"
+        } else {
+            // 非合格区移库必须保留源批次状态（LOCKED/UNQUALIFIED 绝不可被洗白为 NORMAL）
+            meta.6.as_str()
+        };
+        let _ = near_days;
 
         let (_, _, product_id, batch_no, unit_cost, _) = stock_out_tx(
             &mut tx, &actor, it.batch_id, it.qty, "OUT_TRANSFER", &transfer_no, Some(tid), req.reason.as_deref(),
@@ -530,7 +556,7 @@ pub async fn create_transfer(State(state): State<AppState>, actor: AuthUser, Jso
             .execute(&mut *tx).await?;
     }
 
-    record_user_audit_tx(&mut tx, &actor, "TRANSFER", "stock_transfer", Some(tid.to_string()), None, Some(json!({ "transfer_no": transfer_no, "target_status": target_status }))).await?;
+    record_user_audit_tx(&mut tx, &actor, "TRANSFER", "stock_transfer", Some(tid.to_string()), None, Some(json!({ "transfer_no": transfer_no, "to_zone_type": to_zone.0 }))).await?;
     tx.commit().await?;
     let _ = state.redis.invalidate_alerts(actor.account_set).await;
     Ok(Json(json!({ "id": tid, "transfer_no": transfer_no, "message": "库存调拨已过账" })))
@@ -981,6 +1007,15 @@ pub async fn create_other_out(State(state): State<AppState>, actor: AuthUser, Js
     actor.require_perm("warehouse:transfer:manage")?;
     let doc_no = state.redis.next_doc_no(actor.account_set, "QTCK").await?;
     let mut tx = actor.pool(&state).begin().await?;
+    let (near_days, block_expired) = get_expiry_settings_tx(&mut tx).await?;
+    let today = Local::now().date_naive();
+    let batch_meta: (String, NaiveDate, String) = sqlx::query_as(
+        "SELECT batch_no, expiry_date, status FROM inventory_batches WHERE id = $1",
+    )
+    .bind(req.batch_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    validate_outbound_batch(today, &batch_meta.0, batch_meta.1, near_days, block_expired, &batch_meta.2)?;
     let (_, _, _, bno, _, _) = stock_out_tx(
         &mut tx, &actor, req.batch_id, req.qty, "OUT_OTHER", &doc_no, None, Some(req.reason.trim()),
     ).await?;

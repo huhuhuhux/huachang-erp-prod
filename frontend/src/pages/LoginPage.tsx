@@ -196,11 +196,11 @@ export function LoginPage() {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          padding: '22px 28px',
+          padding: '12px 28px',
         }}
       >
         <div style={{ width: '100%', maxWidth: 440 }}>
-          <div style={{ marginBottom: 14 }}>
+          <div style={{ marginBottom: 10 }}>
             <Tag color="cyan" style={{ marginBottom: 8, borderRadius: 5, fontWeight: 600 }}>
               V2.0 医疗器械 GSP 全域经营平台
             </Tag>
@@ -309,7 +309,7 @@ export function LoginPage() {
               />
             </Form.Item>
 
-            <Form.Item style={{ marginTop: 16, marginBottom: 10 }}>
+            <Form.Item style={{ marginTop: 12, marginBottom: 8 }}>
               <Button
                 type="primary"
                 htmlType="submit"
@@ -330,8 +330,8 @@ export function LoginPage() {
 
           <div
             style={{
-              marginTop: 12,
-              padding: '11px 13px',
+              marginTop: 8,
+              padding: '9px 12px',
               borderRadius: 10,
               background: '#f8fafc',
               border: '1px solid #e5e9f0',

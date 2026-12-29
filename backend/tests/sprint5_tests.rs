@@ -1,3 +1,4 @@
+mod common;
 use axum::http::StatusCode;
 use chrono::{Duration, Local};
 use huachang_erp_backend::{
@@ -137,6 +138,9 @@ async fn test_sprint5_full_integration() {
         .bearer_auth(&demo_token)
         .send().await.unwrap();
     assert_eq!(disp_sub.status(), StatusCode::OK, "报废销毁提交审批必须成功！");
+    let disp_sub_json: Value = disp_sub.json().await.unwrap();
+    let disp_final = common::approve_if_pending(&client, &base, &state.dbs.demo, disp_sub_json).await;
+    assert_eq!(disp_final["status"], "APPROVED");
 
     let final_qty: (rust_decimal::Decimal,) = sqlx::query_as("SELECT qty_on_hand FROM inventory_batches WHERE id = $1")
         .bind(Uuid::parse_str(bid).unwrap()).fetch_one(&state.dbs.demo).await.unwrap();

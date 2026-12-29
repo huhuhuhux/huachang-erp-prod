@@ -1,3 +1,4 @@
+mod common;
 use axum::http::StatusCode;
 use chrono::{Duration, Local};
 use huachang_erp_backend::{
@@ -61,8 +62,9 @@ async fn test_phase8_full_procurement_udi_and_mdm() {
         .send().await.unwrap().json().await.unwrap();
     let plan_id = Uuid::parse_str(plan["id"].as_str().unwrap()).unwrap();
 
-    let plan_sub: Value = client.post(format!("{}/api/purchase/plans/{}/submit", base, plan_id)).bearer_auth(&token)
+    let plan_sub_raw: Value = client.post(format!("{}/api/purchase/plans/{}/submit", base, plan_id)).bearer_auth(&token)
         .send().await.unwrap().json().await.unwrap();
+    let plan_sub = common::approve_if_pending(&client, &base, &state.dbs.demo, plan_sub_raw).await;
     assert_eq!(plan_sub["status"], "APPROVED");
 
     let inq: Value = client.post(format!("{}/api/purchase/plans/{}/push-inquiry", base, plan_id)).bearer_auth(&token)
@@ -116,7 +118,8 @@ async fn test_phase8_full_procurement_udi_and_mdm() {
         .json(&json!({ "supplier_id": sup_id, "batch_id": bid, "return_qty": 2, "reason": "Phase8 采购退回测试" }))
         .send().await.unwrap().json().await.unwrap();
     let rta_id = Uuid::parse_str(rta["id"].as_str().unwrap()).unwrap();
-    let _ = client.post(format!("{}/api/purchase/return-applies/{}/submit", base, rta_id)).bearer_auth(&token).send().await.unwrap();
+    let rta_sub_raw: Value = client.post(format!("{}/api/purchase/return-applies/{}/submit", base, rta_id)).bearer_auth(&token).send().await.unwrap().json().await.unwrap();
+    let _ = common::approve_if_pending(&client, &base, &state.dbs.demo, rta_sub_raw).await;
     let push_ret: Value = client.post(format!("{}/api/purchase/return-applies/{}/push-return", base, rta_id)).bearer_auth(&token).send().await.unwrap().json().await.unwrap();
     let pret_id = Uuid::parse_str(push_ret["id"].as_str().unwrap()).unwrap();
 

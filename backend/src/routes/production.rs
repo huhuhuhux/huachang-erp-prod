@@ -476,11 +476,20 @@ pub async fn create_outsource_order(State(state): State<AppState>, actor: AuthUs
     .bind(&actor.real_name).bind(req.remark.as_deref()).execute(&mut *tx).await?;
 
     let (wh, zone) = find_zone_by_type_tx(&mut tx, "QUALIFIED").await?;
+    let (near_days, block_expired) = get_expiry_settings_tx(&mut tx).await?;
+    let today = Local::now().date_naive();
     for it in &req.items {
         match req.doc_type.as_str() {
             "ISSUE" | "RETURN" => {
                 let bid = it.batch_id.ok_or_else(|| ApiError::BadRequest("外协出库/退货必须选择库存批次".to_string()))?;
-                let ed: NaiveDate = sqlx::query_scalar("SELECT expiry_date FROM inventory_batches WHERE id=$1").bind(bid).fetch_one(&mut *tx).await?;
+                let meta: (String, NaiveDate, String) = sqlx::query_as("SELECT batch_no, expiry_date, status FROM inventory_batches WHERE id=$1")
+                    .bind(bid)
+                    .fetch_one(&mut *tx)
+                    .await?;
+                if req.doc_type == "ISSUE" {
+                    validate_outbound_batch(today, &meta.0, meta.1, near_days, block_expired, &meta.2)?;
+                }
+                let ed = meta.1;
                 let (_, _, pid, bno, uc, _) = stock_out_tx(&mut tx, &actor, bid, it.qty, if req.doc_type == "ISSUE" { "OUT_OUTSOURCE" } else { "OUT_OUTSOURCE_RET" }, &no, Some(id), Some("外协作业")).await?;
                 sqlx::query("INSERT INTO outsource_order_items (id, outsource_id, batch_id, product_id, batch_no, expiry_date, qty, unit_cost) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)")
                     .bind(Uuid::new_v4()).bind(id).bind(bid).bind(pid).bind(&bno).bind(ed).bind(it.qty).bind(uc).execute(&mut *tx).await?;
@@ -497,6 +506,16 @@ pub async fn create_outsource_order(State(state): State<AppState>, actor: AuthUs
             _ => {}
         }
     }
+    record_user_audit_tx(
+        &mut tx,
+        &actor,
+        "OUTSOURCE",
+        "outsource_order",
+        Some(id.to_string()),
+        None,
+        Some(json!({ "doc_no": no, "doc_type": req.doc_type, "supplier_id": req.supplier_id })),
+    )
+    .await?;
     tx.commit().await?;
     Ok(Json(json!({ "id": id, "doc_no": no, "doc_type": req.doc_type, "message": format!("外协单据 {} 已过账", no) })))
 }

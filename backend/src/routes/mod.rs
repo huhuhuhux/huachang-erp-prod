@@ -50,6 +50,7 @@ use tower_http::trace::TraceLayer;
 use crate::state::AppState;
 
 pub fn build_router(state: AppState) -> Router {
+    state.redis.attach_dbs(state.dbs.prod.clone(), state.dbs.demo.clone());
     let cors = CorsLayer::new()
         .allow_origin(Any)
         .allow_methods(Any)

@@ -165,7 +165,7 @@ export function SuppliersPage() {
       style={{ borderRadius: 12 }}
     >
       <Table
-        rowKey="id" loading={isLoading} dataSource={rows} scroll={{ x: 1450 }}
+        rowKey="id" loading={isLoading} dataSource={rows} scroll={{ x: 1510 }}
         columns={[
           { title: '编码', dataIndex: 'code', width: 90, fixed: 'left', render: (v) => <Tag>{v}</Tag> },
           { title: '供应商名称', dataIndex: 'name', width: 200, fixed: 'left', render: (v) => <strong>{v}</strong> },
@@ -177,7 +177,7 @@ export function SuppliersPage() {
           { title: '业务员授权', dataIndex: 'sales_rep_auth_expiry', width: 160, render: (v, r) => <LicenseBadge expiryDate={v} warnDays={r.license_warn_days} /> },
           { title: '评级', dataIndex: 'quality_rating', width: 65, render: (v) => <Tag color="blue">{v}</Tag> },
           {
-            title: '操作', width: 195, fixed: 'right',
+            title: '操作', width: 256, fixed: 'right',
             render: (_, r) => (
               <Space size={2}>
                 <Button type="link" size="small" icon={<EyeOutlined />} onClick={() => setDetailRow(r)}>详情</Button>
@@ -322,7 +322,7 @@ export function CustomersPage() {
       style={{ borderRadius: 12 }}
     >
       <Table
-        rowKey="id" loading={isLoading} dataSource={rows} scroll={{ x: 1450 }}
+        rowKey="id" loading={isLoading} dataSource={rows} scroll={{ x: 1510 }}
         columns={[
           { title: '编码', dataIndex: 'code', width: 90, fixed: 'left', render: (v) => <Tag>{v}</Tag> },
           { title: '客户名称', dataIndex: 'name', width: 200, fixed: 'left', render: (v) => <strong>{v}</strong> },
@@ -334,9 +334,9 @@ export function CustomersPage() {
           { title: '账期(天)/额度', width: 125, render: (_, r) => `${r.payment_days}天 / ¥${r.credit_limit}` },
           { title: '采购/提货员', width: 140, render: (_, r) => `${r.buyer_name || '-'} / ${r.picker_name || '-'}` },
           {
-            title: '操作', width: 195, fixed: 'right',
+            title: '操作', width: 256, fixed: 'right',
             render: (_, r) => (
-              <Space size={2}>
+              <Space size={4}>
                 <Button type="link" size="small" icon={<EyeOutlined />} onClick={() => setDetailRow(r)}>详情</Button>
                 <Button type="link" size="small" icon={<PaperClipOutlined />} onClick={() => setAttEntity(r)}>附件</Button>
                 {canManage && <Button type="link" size="small" icon={<EditOutlined />} onClick={() => { setEditing(r); form.setFieldsValue(r); setOpen(true); }}>编辑</Button>}

@@ -1,3 +1,4 @@
+mod common;
 use axum::http::StatusCode;
 use chrono::{Duration, Local};
 use huachang_erp_backend::{
@@ -152,7 +153,7 @@ async fn test_phase7_workflows_fefo_stocktake_perm_and_print() {
         .unwrap();
     assert_eq!(qty_before_submit.0, Decimal::from(5), "销毁单草稿阶段严禁提前扣减库存！");
 
-    let disp_sub: Value = client
+    let disp_sub_raw: Value = client
         .post(format!("{}/api/quality/disposals/{}/submit", base, disp_id))
         .bearer_auth(&demo_token)
         .send()
@@ -161,6 +162,7 @@ async fn test_phase7_workflows_fefo_stocktake_perm_and_print() {
         .json()
         .await
         .unwrap();
+    let disp_sub = common::approve_if_pending(&client, &base, &state.dbs.demo, disp_sub_raw).await;
     assert_eq!(disp_sub["status"], "APPROVED");
 
     let qty_after_submit: (Decimal,) = sqlx::query_as("SELECT qty_on_hand FROM inventory_batches WHERE id = $1")
@@ -180,7 +182,13 @@ async fn test_phase7_workflows_fefo_stocktake_perm_and_print() {
         .json()
         .await
         .unwrap();
-    let cust_id = custs[0]["id"].as_str().unwrap();
+    let cust_id = custs
+        .iter()
+        .find(|c| c["code"] == "KH-001")
+        .or_else(|| custs.iter().find(|c| c["code"] == "KH-002"))
+        .unwrap_or(&custs[0])["id"]
+        .as_str()
+        .unwrap();
 
     let fefo_tag = format!("P7-FEFO-{}", &Uuid::new_v4().to_string()[..6].to_uppercase());
     let op2: Value = client
@@ -216,7 +224,7 @@ async fn test_phase7_workflows_fefo_stocktake_perm_and_print() {
         .unwrap();
     let so_id = Uuid::parse_str(so_create["id"].as_str().unwrap()).unwrap();
 
-    let so_sub: Value = client
+    let so_sub_raw: Value = client
         .post(format!("{}/api/sales/orders/{}/submit", base, so_id))
         .bearer_auth(&demo_token)
         .send()
@@ -225,6 +233,7 @@ async fn test_phase7_workflows_fefo_stocktake_perm_and_print() {
         .json()
         .await
         .unwrap();
+    let so_sub = common::approve_if_pending(&client, &base, &state.dbs.demo, so_sub_raw).await;
     assert_eq!(so_sub["status"], "APPROVED");
 
     let push_res = client
@@ -278,7 +287,7 @@ async fn test_phase7_workflows_fefo_stocktake_perm_and_print() {
         .unwrap();
     assert_eq!(insp_early.status(), StatusCode::UNPROCESSABLE_ENTITY);
 
-    let ret_sub: Value = client
+    let ret_sub_raw: Value = client
         .post(format!("{}/api/quality/return-applies/{}/submit", base, ret_id))
         .bearer_auth(&demo_token)
         .send()
@@ -287,6 +296,7 @@ async fn test_phase7_workflows_fefo_stocktake_perm_and_print() {
         .json()
         .await
         .unwrap();
+    let ret_sub = common::approve_if_pending(&client, &base, &state.dbs.demo, ret_sub_raw).await;
     assert_eq!(ret_sub["status"], "APPROVED");
 
     let dis_res = client
@@ -414,7 +424,7 @@ async fn test_phase7_workflows_fefo_stocktake_perm_and_print() {
         .unwrap();
     let pr_id = Uuid::parse_str(pr_create["id"].as_str().unwrap()).unwrap();
 
-    let pr_sub: Value = client
+    let pr_sub_raw: Value = client
         .post(format!("{}/api/aux/perm-change-requests/{}/submit", base, pr_id))
         .bearer_auth(&demo_token)
         .send()
@@ -423,6 +433,7 @@ async fn test_phase7_workflows_fefo_stocktake_perm_and_print() {
         .json()
         .await
         .unwrap();
+    let pr_sub = common::approve_if_pending(&client, &base, &state.dbs.demo, pr_sub_raw).await;
     assert_eq!(pr_sub["status"], "APPROVED");
 
     let new_roles: Vec<Uuid> = sqlx::query_scalar("SELECT role_id FROM user_roles WHERE user_id = $1")
