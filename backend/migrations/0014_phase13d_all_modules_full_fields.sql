@@ -1,0 +1,237 @@
+-- 华畅医疗器械经营 GSP/ERP — Phase 13D: 其余全模块字段 100% 补齐
+-- 全部幂等 ADD COLUMN IF NOT EXISTS + 合理默认值/NULL，保证向后兼容。
+
+-- 1. 采购进阶 & 借货管理全字段
+ALTER TABLE purchase_plans
+    ADD COLUMN IF NOT EXISTS warehouse_id  UUID NULL REFERENCES warehouses(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS total_qty     NUMERIC(14, 4) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS total_amount  NUMERIC(14, 2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS approver_name VARCHAR(60) NULL;
+
+ALTER TABLE purchase_plan_items
+    ADD COLUMN IF NOT EXISTS ref_sales_qty NUMERIC(14, 4) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS min_stock_qty NUMERIC(14, 4) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS cur_stock_qty NUMERIC(14, 4) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS shortage_qty  NUMERIC(14, 4) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS agreed_price  NUMERIC(14, 4) NOT NULL DEFAULT 0;
+
+ALTER TABLE purchase_contracts
+    ADD COLUMN IF NOT EXISTS pay_method        VARCHAR(40) NOT NULL DEFAULT 'BANK',
+    ADD COLUMN IF NOT EXISTS delivery_address  VARCHAR(300) NULL,
+    ADD COLUMN IF NOT EXISTS quality_clause    TEXT NULL,
+    ADD COLUMN IF NOT EXISTS currency          VARCHAR(10) NOT NULL DEFAULT 'CNY',
+    ADD COLUMN IF NOT EXISTS subtotal_excl_tax NUMERIC(14, 2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS total_tax         NUMERIC(14, 2) NOT NULL DEFAULT 0;
+
+ALTER TABLE purchase_contract_items
+    ADD COLUMN IF NOT EXISTS discount_rate   NUMERIC(6, 2) NOT NULL DEFAULT 100.00,
+    ADD COLUMN IF NOT EXISTS amount_excl_tax NUMERIC(14, 2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS tax_amount      NUMERIC(14, 2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS line_amount     NUMERIC(14, 2) NOT NULL DEFAULT 0;
+
+ALTER TABLE purchase_rejections
+    ADD COLUMN IF NOT EXISTS inspector_name      VARCHAR(60) NULL,
+    ADD COLUMN IF NOT EXISTS po_no               VARCHAR(60) NULL,
+    ADD COLUMN IF NOT EXISTS disposal_suggestion VARCHAR(120) NULL;
+
+ALTER TABLE purchase_rejection_items
+    ADD COLUMN IF NOT EXISTS production_date     DATE NULL,
+    ADD COLUMN IF NOT EXISTS sterilization_batch VARCHAR(80) NULL,
+    ADD COLUMN IF NOT EXISTS reg_cert_no         VARCHAR(120) NULL;
+
+ALTER TABLE direct_ship_purchases
+    ADD COLUMN IF NOT EXISTS sterilization_batch VARCHAR(80) NULL,
+    ADD COLUMN IF NOT EXISTS reg_cert_no         VARCHAR(120) NULL,
+    ADD COLUMN IF NOT EXISTS manufacturer_name   VARCHAR(200) NULL,
+    ADD COLUMN IF NOT EXISTS ship_depart_time    TIMESTAMPTZ NULL,
+    ADD COLUMN IF NOT EXISTS ship_temp_c         NUMERIC(5, 2) NULL,
+    ADD COLUMN IF NOT EXISTS temp_control_mode   VARCHAR(80) NULL,
+    ADD COLUMN IF NOT EXISTS shipping_address    VARCHAR(300) NULL,
+    ADD COLUMN IF NOT EXISTS signer_name         VARCHAR(60) NULL;
+
+ALTER TABLE borrowing_orders
+    ADD COLUMN IF NOT EXISTS warehouse_id        UUID NULL REFERENCES warehouses(id) ON DELETE SET NULL,
+    ADD COLUMN IF NOT EXISTS dept_name           VARCHAR(80) NULL,
+    ADD COLUMN IF NOT EXISTS deposit_amount      NUMERIC(14, 2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS total_qty           NUMERIC(14, 4) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS total_amount        NUMERIC(14, 2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS shipper_name        VARCHAR(150) NULL,
+    ADD COLUMN IF NOT EXISTS ship_origin         VARCHAR(150) NULL,
+    ADD COLUMN IF NOT EXISTS ship_depart_time    TIMESTAMPTZ NULL,
+    ADD COLUMN IF NOT EXISTS transport_mode      VARCHAR(60) NULL,
+    ADD COLUMN IF NOT EXISTS temp_control_mode   VARCHAR(80) NULL,
+    ADD COLUMN IF NOT EXISTS temp_control_status VARCHAR(80) NULL,
+    ADD COLUMN IF NOT EXISTS carrier_name        VARCHAR(150) NULL,
+    ADD COLUMN IF NOT EXISTS transit_temp_note   VARCHAR(200) NULL,
+    ADD COLUMN IF NOT EXISTS transit_temp_ok     BOOLEAN NOT NULL DEFAULT TRUE;
+
+ALTER TABLE borrowing_order_items
+    ADD COLUMN IF NOT EXISTS production_date     DATE NULL,
+    ADD COLUMN IF NOT EXISTS sterilization_batch VARCHAR(80) NULL,
+    ADD COLUMN IF NOT EXISTS reg_cert_no         VARCHAR(120) NULL,
+    ADD COLUMN IF NOT EXISTS bin_code            VARCHAR(40) NULL,
+    ADD COLUMN IF NOT EXISTS tax_rate            NUMERIC(5, 2) NOT NULL DEFAULT 13.00,
+    ADD COLUMN IF NOT EXISTS line_amount         NUMERIC(14, 2) NOT NULL DEFAULT 0;
+
+-- 2. 承运与物流运输全字段
+ALTER TABLE shipments
+    ADD COLUMN IF NOT EXISTS vehicle_plate      VARCHAR(30) NULL,
+    ADD COLUMN IF NOT EXISTS cold_box_code      VARCHAR(40) NULL,
+    ADD COLUMN IF NOT EXISTS entrust_no         VARCHAR(80) NULL,
+    ADD COLUMN IF NOT EXISTS ship_address       VARCHAR(300) NULL,
+    ADD COLUMN IF NOT EXISTS receive_address    VARCHAR(300) NULL,
+    ADD COLUMN IF NOT EXISTS receiver_contact   VARCHAR(60) NULL,
+    ADD COLUMN IF NOT EXISTS receiver_phone     VARCHAR(40) NULL,
+    ADD COLUMN IF NOT EXISTS required_arrive_at TIMESTAMPTZ NULL,
+    ADD COLUMN IF NOT EXISTS transit_hours      NUMERIC(8, 2) NULL,
+    ADD COLUMN IF NOT EXISTS max_temp_c         NUMERIC(5, 2) NULL,
+    ADD COLUMN IF NOT EXISTS min_temp_c         NUMERIC(5, 2) NULL,
+    ADD COLUMN IF NOT EXISTS avg_temp_c         NUMERIC(5, 2) NULL,
+    ADD COLUMN IF NOT EXISTS ambient_temp_c     NUMERIC(5, 2) NULL,
+    ADD COLUMN IF NOT EXISTS distance_km        NUMERIC(10, 2) NULL;
+
+ALTER TABLE insurance_claims
+    ADD COLUMN IF NOT EXISTS claim_letter_no VARCHAR(80) NULL,
+    ADD COLUMN IF NOT EXISTS letter_sent_at  DATE NULL,
+    ADD COLUMN IF NOT EXISTS insured_person  VARCHAR(120) NULL,
+    ADD COLUMN IF NOT EXISTS deductible_amt  NUMERIC(14, 2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS origin_city     VARCHAR(80) NULL,
+    ADD COLUMN IF NOT EXISTS dest_city       VARCHAR(80) NULL,
+    ADD COLUMN IF NOT EXISTS abnormal_type   VARCHAR(60) NULL,
+    ADD COLUMN IF NOT EXISTS loss_qty        NUMERIC(14, 4) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS loss_weight_kg  NUMERIC(10, 2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS confirmed_at    DATE NULL;
+
+ALTER TABLE carrier_receipts
+    ADD COLUMN IF NOT EXISTS freight_fee   NUMERIC(14, 2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS insurance_fee NUMERIC(14, 2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS region_name   VARCHAR(100) NULL,
+    ADD COLUMN IF NOT EXISTS pricing_type  VARCHAR(40) NULL,
+    ADD COLUMN IF NOT EXISTS volume_m3     NUMERIC(10, 3) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS weight_kg     NUMERIC(10, 2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS pay_method    VARCHAR(40) NOT NULL DEFAULT 'BANK';
+
+-- 3. 质量事件 & GSP 体系保障全字段
+ALTER TABLE quality_holds
+    ADD COLUMN IF NOT EXISTS warehouse_name       VARCHAR(100) NULL,
+    ADD COLUMN IF NOT EXISTS source_supplier      VARCHAR(200) NULL,
+    ADD COLUMN IF NOT EXISTS production_date      DATE NULL,
+    ADD COLUMN IF NOT EXISTS sterilization_batch  VARCHAR(80) NULL,
+    ADD COLUMN IF NOT EXISTS expiry_date          DATE NULL,
+    ADD COLUMN IF NOT EXISTS unit_cost            NUMERIC(14, 4) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS loss_amount          NUMERIC(14, 2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS investigation_result TEXT NULL,
+    ADD COLUMN IF NOT EXISTS corrective_action    TEXT NULL;
+
+ALTER TABLE product_disposals
+    ADD COLUMN IF NOT EXISTS disposal_date   DATE NOT NULL DEFAULT CURRENT_DATE,
+    ADD COLUMN IF NOT EXISTS loss_amount     NUMERIC(14, 2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS disposal_org    VARCHAR(200) NULL,
+    ADD COLUMN IF NOT EXISTS supervisor_dept VARCHAR(100) NULL,
+    ADD COLUMN IF NOT EXISTS approver_name   VARCHAR(60) NULL,
+    ADD COLUMN IF NOT EXISTS evidence_no     VARCHAR(100) NULL;
+
+ALTER TABLE adverse_events
+    ADD COLUMN IF NOT EXISTS use_unit_name      VARCHAR(200) NULL,
+    ADD COLUMN IF NOT EXISTS occur_place        VARCHAR(200) NULL,
+    ADD COLUMN IF NOT EXISTS reg_cert_no        VARCHAR(120) NULL,
+    ADD COLUMN IF NOT EXISTS manufacturer_name  VARCHAR(200) NULL,
+    ADD COLUMN IF NOT EXISTS injury_level       VARCHAR(60) NULL,
+    ADD COLUMN IF NOT EXISTS national_report_no VARCHAR(100) NULL,
+    ADD COLUMN IF NOT EXISTS reported_date      DATE NULL,
+    ADD COLUMN IF NOT EXISTS follow_up_action   TEXT NULL;
+
+ALTER TABLE product_recalls
+    ADD COLUMN IF NOT EXISTS initiator           VARCHAR(60) NOT NULL DEFAULT '企业主动',
+    ADD COLUMN IF NOT EXISTS notify_date         DATE NULL,
+    ADD COLUMN IF NOT EXISTS plan_complete_date  DATE NULL,
+    ADD COLUMN IF NOT EXISTS authority_filing_no VARCHAR(100) NULL,
+    ADD COLUMN IF NOT EXISTS notify_method       VARCHAR(120) NULL;
+
+ALTER TABLE equipment
+    ADD COLUMN IF NOT EXISTS eq_category      VARCHAR(40) NOT NULL DEFAULT '计量器具',
+    ADD COLUMN IF NOT EXISTS serial_no        VARCHAR(80) NULL,
+    ADD COLUMN IF NOT EXISTS manufacturer     VARCHAR(200) NULL,
+    ADD COLUMN IF NOT EXISTS purchase_date    DATE NULL,
+    ADD COLUMN IF NOT EXISTS enable_date      DATE NULL,
+    ADD COLUMN IF NOT EXISTS original_value   NUMERIC(14, 2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS cal_cycle_months INT NOT NULL DEFAULT 12,
+    ADD COLUMN IF NOT EXISTS is_mandatory_cal BOOLEAN NOT NULL DEFAULT TRUE,
+    ADD COLUMN IF NOT EXISTS custodian_name   VARCHAR(60) NULL;
+
+ALTER TABLE employee_health_records
+    ADD COLUMN IF NOT EXISTS position_name   VARCHAR(80) NULL,
+    ADD COLUMN IF NOT EXISTS check_items     VARCHAR(200) NOT NULL DEFAULT '常规内科、肝功能、胸透、皮肤病及传染病筛查',
+    ADD COLUMN IF NOT EXISTS health_cert_no  VARCHAR(80) NULL,
+    ADD COLUMN IF NOT EXISTS issue_date      DATE NULL,
+    ADD COLUMN IF NOT EXISTS transfer_record TEXT NULL;
+
+ALTER TABLE qms_documents
+    ADD COLUMN IF NOT EXISTS drafter_name      VARCHAR(60) NULL,
+    ADD COLUMN IF NOT EXISTS reviewer_name     VARCHAR(60) NULL,
+    ADD COLUMN IF NOT EXISTS approver_name     VARCHAR(60) NULL,
+    ADD COLUMN IF NOT EXISTS effective_date    DATE NULL,
+    ADD COLUMN IF NOT EXISTS owner_dept        VARCHAR(100) NULL,
+    ADD COLUMN IF NOT EXISTS controlled_copies INT NOT NULL DEFAULT 1;
+
+-- 4. 销售进阶/POS、财务资产工资与生产外协全字段
+ALTER TABLE sales_contracts
+    ADD COLUMN IF NOT EXISTS title             VARCHAR(200) NULL,
+    ADD COLUMN IF NOT EXISTS sign_date         DATE NOT NULL DEFAULT CURRENT_DATE,
+    ADD COLUMN IF NOT EXISTS pay_method        VARCHAR(40) NOT NULL DEFAULT 'BANK',
+    ADD COLUMN IF NOT EXISTS delivery_address  VARCHAR(300) NULL,
+    ADD COLUMN IF NOT EXISTS quality_clause    TEXT NULL,
+    ADD COLUMN IF NOT EXISTS subtotal_excl_tax NUMERIC(14, 2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS total_tax         NUMERIC(14, 2) NOT NULL DEFAULT 0;
+
+ALTER TABLE pos_members
+    ADD COLUMN IF NOT EXISTS gender           VARCHAR(10) NULL,
+    ADD COLUMN IF NOT EXISTS birthday         DATE NULL,
+    ADD COLUMN IF NOT EXISTS id_card_no       VARCHAR(40) NULL,
+    ADD COLUMN IF NOT EXISTS med_insurance_no VARCHAR(60) NULL,
+    ADD COLUMN IF NOT EXISTS address          VARCHAR(200) NULL,
+    ADD COLUMN IF NOT EXISTS referrer_name    VARCHAR(60) NULL,
+    ADD COLUMN IF NOT EXISTS valid_until      DATE NULL;
+
+ALTER TABLE fin_fixed_assets
+    ADD COLUMN IF NOT EXISTS spec_model     VARCHAR(120) NULL,
+    ADD COLUMN IF NOT EXISTS use_dept       VARCHAR(100) NULL,
+    ADD COLUMN IF NOT EXISTS custodian_name VARCHAR(60) NULL,
+    ADD COLUMN IF NOT EXISTS add_method     VARCHAR(40) NOT NULL DEFAULT '外购',
+    ADD COLUMN IF NOT EXISTS usage_status   VARCHAR(40) NOT NULL DEFAULT '在用',
+    ADD COLUMN IF NOT EXISTS supplier_name  VARCHAR(200) NULL,
+    ADD COLUMN IF NOT EXISTS start_dep_date DATE NULL,
+    ADD COLUMN IF NOT EXISTS monthly_dep    NUMERIC(14, 2) NOT NULL DEFAULT 0;
+
+ALTER TABLE fin_payroll_items
+    ADD COLUMN IF NOT EXISTS position_allowance NUMERIC(14, 2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS overtime_pay       NUMERIC(14, 2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS leave_deduction    NUMERIC(14, 2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS tax_deduction      NUMERIC(14, 2) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS bank_card_no       VARCHAR(60) NULL,
+    ADD COLUMN IF NOT EXISTS remark             TEXT NULL;
+
+ALTER TABLE fin_voucher_lines
+    ADD COLUMN IF NOT EXISTS currency      VARCHAR(10) NOT NULL DEFAULT 'CNY',
+    ADD COLUMN IF NOT EXISTS exchange_rate NUMERIC(10, 4) NOT NULL DEFAULT 1.0,
+    ADD COLUMN IF NOT EXISTS pay_method    VARCHAR(40) NULL,
+    ADD COLUMN IF NOT EXISTS project_name  VARCHAR(100) NULL,
+    ADD COLUMN IF NOT EXISTS aux_qty       NUMERIC(14, 4) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS aux_price     NUMERIC(14, 4) NOT NULL DEFAULT 0;
+
+ALTER TABLE production_orders
+    ADD COLUMN IF NOT EXISTS linked_so_no     VARCHAR(60) NULL,
+    ADD COLUMN IF NOT EXISTS planned_batch_no VARCHAR(80) NULL,
+    ADD COLUMN IF NOT EXISTS supervisor_name  VARCHAR(60) NULL;
+
+ALTER TABLE production_receipts
+    ADD COLUMN IF NOT EXISTS sterilization_batch VARCHAR(80) NULL,
+    ADD COLUMN IF NOT EXISTS qualified_qty       NUMERIC(14, 4) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS scrap_qty           NUMERIC(14, 4) NOT NULL DEFAULT 0,
+    ADD COLUMN IF NOT EXISTS remark              TEXT NULL;
+
+ALTER TABLE outsource_orders
+    ADD COLUMN IF NOT EXISTS contract_no          VARCHAR(80) NULL,
+    ADD COLUMN IF NOT EXISTS pay_method           VARCHAR(40) NOT NULL DEFAULT 'BANK',
+    ADD COLUMN IF NOT EXISTS expected_return_date DATE NULL,
+    ADD COLUMN IF NOT EXISTS quality_standard     VARCHAR(150) NULL;
